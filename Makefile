@@ -2,7 +2,8 @@ BINARY_NAME    := linux_server_check
 MODULE         := github.com/cuiwin/linux_server_check
 GO             := go
 GOFLAGS        := -trimpath
-LDFLAGS        := -s -w
+VERSION        ?= v1.0.0-$(shell date +%Y%m%d%H%M%S)
+LDFLAGS        := -s -w -X github.com/cuiwin/linux_server_check/cmd.Version=$(VERSION)
 
 .PHONY: all build clean test run vet fmt deps
 
