@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cuiwin/linux_server_check/checker/cpuusagechecker"
 	"github.com/cuiwin/linux_server_check/checker/loadchecker"
 	"github.com/spf13/cobra"
 
@@ -75,13 +76,15 @@ type tickMsg struct{}
 
 // dataMsg 新数据消息
 type dataMsg struct {
-	detail loadchecker.CpuLoadDetail
+	detail loadchecker.LoadDetail
+	cpu    cpuusagechecker.CpuDetail
 }
 
 // timestampedRecord 带时间戳的记录
 type timestampedRecord struct {
 	time   time.Time
-	detail loadchecker.CpuLoadDetail
+	detail loadchecker.LoadDetail
+	cpu    cpuusagechecker.CpuDetail
 }
 
 // model TUI 数据模型
@@ -116,7 +119,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err != nil {
 				return nil
 			}
-			return dataMsg{detail: detail}
+			cpuChecker := cpuusagechecker.CpuChecker{AlwaysTopProcs: true}
+			cpuDetail, _ := cpuChecker.GetDetail()
+			return dataMsg{detail: detail, cpu: cpuDetail}
 		}
 
 	case dataMsg:
@@ -128,6 +133,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.records = append(m.records, timestampedRecord{
 			time:   time.Now(),
 			detail: d,
+			cpu:    msg.cpu,
 		})
 		if len(m.records) > m.maxRecords {
 			m.records = m.records[len(m.records)-m.maxRecords:]
@@ -166,8 +172,8 @@ func (m model) View() string {
 
 	// ===== 当前状态面板 =====
 	if len(m.records) > 0 {
-		cur := m.records[len(m.records)-1].detail
-		sections = append(sections, m.renderCurrentPanel(cur))
+		last := m.records[len(m.records)-1]
+		sections = append(sections, m.renderCurrentPanel(last.detail, last.cpu))
 	}
 
 	// ===== 历史表格 =====
@@ -182,9 +188,9 @@ func (m model) View() string {
 
 	// ===== CPU 占用 TOP5（阈值触发时）=====
 	if len(m.records) > 0 {
-		cur := m.records[len(m.records)-1].detail
-		if len(cur.TopCPUProcs) > 0 {
-			sections = append(sections, m.renderTopCPUProcsPanel(cur))
+		cpuCur := m.records[len(m.records)-1].cpu
+		if len(cpuCur.TopCPUProcs) > 0 {
+			sections = append(sections, m.renderTopCPUProcsPanel(cpuCur))
 		}
 	}
 
@@ -196,8 +202,8 @@ func (m model) View() string {
 }
 
 // renderCurrentPanel 渲染当前状态面板
-func (m model) renderCurrentPanel(cur loadchecker.CpuLoadDetail) string {
-	cpuVal := cur.CpuUsage.Total
+func (m model) renderCurrentPanel(cur loadchecker.LoadDetail, cpu cpuusagechecker.CpuDetail) string {
+	cpuVal := cpu.CpuUsage.Total
 	var cpuBar string
 	bars := 40
 	filled := int(cpuVal / 100 * float64(bars))
@@ -276,7 +282,7 @@ func (m model) renderCurrentPanel(cur loadchecker.CpuLoadDetail) string {
 // renderCtxtTopPanel 渲染上下文切换 TOP5 两个榜单
 // 左：进程自身（主线程）切换，对应 pidstat -w
 // 右：含全部线程的累计切换，对应 pidstat -wt，多线程进程差异会很大
-func (m model) renderCtxtTopPanel(cur loadchecker.CpuLoadDetail) string {
+func (m model) renderCtxtTopPanel(cur loadchecker.LoadDetail) string {
 	header := tableHeaderStyle.Render("上下文切换 TOP5（本秒增量）")
 	if !cur.Ctxt.Valid {
 		return panelStyle.Render(lipgloss.JoinVertical(lipgloss.Left,
@@ -326,13 +332,13 @@ func renderCtxtTopTable(title string, list []loadchecker.ProcCtxtSwitch, withThr
 }
 
 // renderTopCPUProcsPanel 渲染 CPU 占用 TOP5 面板
-func (m model) renderTopCPUProcsPanel(cur loadchecker.CpuLoadDetail) string {
+func (m model) renderTopCPUProcsPanel(cpu cpuusagechecker.CpuDetail) string {
 	header := tableHeaderStyle.Render("CPU 占用 TOP5（阈值触发）")
 	lines := []string{
 		header,
 		tableHeaderStyle.Render(padStr("PID", 7, 2) + " " + padStr("NAME", 24, 0) + " " + padStr("CPU%", 8, 2)),
 	}
-	for _, p := range cur.TopCPUProcs {
+	for _, p := range cpu.TopCPUProcs {
 		lines = append(lines, tableRowStyle.Render(
 			padStr(strconv.Itoa(p.PID), 7, 2)+" "+padStr(p.Name, 24, 0)+" "+
 				padCPUCell(fmt.Sprintf("%.1f", p.CPUPercent))))
@@ -410,12 +416,12 @@ func (m model) renderHistoryTable() string {
 			padStr(fmt.Sprintf("%.2f", r.Load.Load1), 8, 2),
 			padStr(fmt.Sprintf("%.2f", r.Load.Load5), 8, 2),
 			padStr(fmt.Sprintf("%.2f", r.Load.Load15), 9, 2),
-			padCPUCell(fmt.Sprintf("%.1f", r.CpuUsage.Total)),
-			padStr(fmt.Sprintf("%.1f", r.CpuUsage.User), 7, 2),
-			padStr(fmt.Sprintf("%.1f", r.CpuUsage.System), 8, 2),
-			padStr(fmt.Sprintf("%.1f", r.CpuUsage.Idle), 7, 2),
-			padStr(fmt.Sprintf("%.1f", r.CpuUsage.Iowait), 8, 2),
-			padStr(fmt.Sprintf("%.1f", r.CpuUsage.Softirq), 9, 2),
+			padCPUCell(fmt.Sprintf("%.1f", rec.cpu.CpuUsage.Total)),
+			padStr(fmt.Sprintf("%.1f", rec.cpu.CpuUsage.User), 7, 2),
+			padStr(fmt.Sprintf("%.1f", rec.cpu.CpuUsage.System), 8, 2),
+			padStr(fmt.Sprintf("%.1f", rec.cpu.CpuUsage.Idle), 7, 2),
+			padStr(fmt.Sprintf("%.1f", rec.cpu.CpuUsage.Iowait), 8, 2),
+			padStr(fmt.Sprintf("%.1f", rec.cpu.CpuUsage.Softirq), 9, 2),
 			padStatusCell(r.Status, 10),
 		}
 

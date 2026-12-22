@@ -111,6 +111,7 @@
                     <a href="#overview" class="text-gray-600 hover:text-primary py-2 transition-colors">总体概况</a>
                     <a href="#server-info" class="text-gray-600 hover:text-primary py-2 transition-colors">基本信息</a>
                     <a href="#load-info" class="text-gray-600 hover:text-primary py-2 transition-colors">负载信息</a>
+                    <a href="#cpu-info" class="text-gray-600 hover:text-primary py-2 transition-colors">CPU使用率</a>
                     <a href="#memory-info" class="text-gray-600 hover:text-primary py-2 transition-colors">内存信息</a>
                     <a href="#disk-info" class="text-gray-600 hover:text-primary py-2 transition-colors">磁盘信息</a>
                     <a href="#iface-info" class="text-gray-600 hover:text-primary py-2 transition-colors">网卡信息</a>
@@ -134,6 +135,7 @@
                     <a href="#overview" class="text-gray-600 hover:text-primary py-2 px-4 transition-colors">总体概况</a>
                     <a href="#server-info" class="text-gray-600 hover:text-primary py-2 px-4 transition-colors">基本信息</a>
                     <a href="#load-info" class="text-gray-600 hover:text-primary py-2 px-4 transition-colors">负载信息</a>
+                    <a href="#cpu-info" class="text-gray-600 hover:text-primary py-2 px-4 transition-colors">CPU使用率</a>
                     <a href="#memory-info" class="text-gray-600 hover:text-primary py-2 transition-colors">内存信息</a>
                     <a href="#disk-info" class="text-gray-600 hover:text-primary py-2 px-4 transition-colors">磁盘信息</a>
                     <a href="#iface-info" class="text-gray-600 hover:text-primary py-2 transition-colors">网卡信息</a>
@@ -281,37 +283,19 @@
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">任务数(RUNNING)</th>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">任务数(BLOCKED)</th>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">任务数(ZOMBIE)</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率(总)</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">USER</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SYSTEM</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NICE</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">IDLE</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">IOWAIT</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">HARDIRQ</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SOFTIRQ</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">STEAL</th>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">评价</th>
                         </tr>
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
-                        {{ range $index, $elem := .CpuLoadDetailList }}
+                        {{ range $index, $elem := .LoadDetailList }}
                         <tr>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Load.Load1  }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Load.Load5  }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Load.Load15  }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if LoadHigh .Load.Load1 .Core }} text-red-600 font-semibold{{ end }}">{{ .Load.Load1  }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if LoadHigh .Load.Load5 .Core }} text-red-600 font-semibold{{ end }}">{{ .Load.Load5  }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if LoadHigh .Load.Load15 .Core }} text-red-600 font-semibold{{ end }}">{{ .Load.Load15  }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Task.Total }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Task.Running }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Task.Blocked }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Task.Zombie }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ FormatFloat .CpuUsage.Total }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.User }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.System }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Nice }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Idle }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Iowait }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Hardirq }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Softirq }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Steal }}</td>
                             <td class="px-4 py-3 whitespace-nowrap">
                                 {{if eq  .Status "info" }}
                                 <span class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-800">{{ .Desc }}</span>
@@ -324,13 +308,9 @@
                     </tbody>
                 </table>
             </div>
-        </section>
 
-        <!-- 上下文切换信息 -->
-        <section id="ctxt-switch-info" class="mb-8 bg-white rounded-lg shadow p-5">
-            <h2 class="text-lg font-semibold mb-4 flex items-center">
-                <span class="text-warning mr-2 icon-load"></span>上下文切换
-            </h2>
+            <!-- 上下文切换（属于负载检查的一部分） -->
+            <h3 class="text-md font-semibold text-gray-700 mt-6 mb-4">上下文切换</h3>
             {{ if .CtxtSummary.Valid }}
             <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                 <div class="bg-gray-50 rounded p-3">
@@ -357,7 +337,7 @@
             <p class="text-xs text-gray-500 mb-4">说明：主动 + 非自愿为所有任务维度的可统计部分；/proc/stat 的 ctxt 还包含进出 idle 的切换及采样期间已退出任务的计数，故两者之和会略小于系统总量。</p>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div class="overflow-x-auto">
-                    <h3 class="text-sm font-semibold text-gray-700 mb-2">切换次数 TOP5 进程（自身）</h3>
+                    <h4 class="text-sm font-semibold text-gray-700 mb-2">切换次数 TOP5 进程（自身）</h4>
                     <table class="min-w-full divide-y divide-gray-200">
                         <thead>
                             <tr>
@@ -384,7 +364,7 @@
                     </table>
                 </div>
                 <div class="overflow-x-auto">
-                    <h3 class="text-sm font-semibold text-gray-700 mb-2">切换次数 TOP5 进程（含全部线程）</h3>
+                    <h4 class="text-sm font-semibold text-gray-700 mb-2">切换次数 TOP5 进程（含全部线程）</h4>
                     <table class="min-w-full divide-y divide-gray-200">
                         <thead>
                             <tr>
@@ -415,7 +395,54 @@
             <p class="text-sm text-gray-500">采样次数不足（至少需要 2 次），无法计算上下文切换速率。</p>
             {{ end }}
         </section>
-        
+
+        <!-- CPU使用率信息 -->
+        <section id="cpu-info" class="mb-8 bg-white rounded-lg shadow p-5">
+            <h2 class="text-lg font-semibold mb-4 flex items-center">
+                <span class="text-warning mr-2 icon-load"></span>CPU使用率
+            </h2>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead>
+                        <tr>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率(总)</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">USER</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SYSTEM</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NICE</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">IDLE</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">IOWAIT</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">HARDIRQ</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SOFTIRQ</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">STEAL</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">评价</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        {{ range $index, $elem := .CpuDetailList }}
+                        <tr>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if CpuHighPercent .CpuUsage.Total }} text-red-600 font-semibold{{ end }}">{{ FormatFloat .CpuUsage.Total }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if CpuUserHighPercent .CpuUsage.User }} text-red-600 font-semibold{{ end }}">{{ .CpuUsage.User }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if CpuSystemHighPercent .CpuUsage.System }} text-red-600 font-semibold{{ end }}">{{ .CpuUsage.System }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Nice }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Idle }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Iowait }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Hardirq }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Softirq }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .CpuUsage.Steal }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap">
+                                {{if eq  .Status "info" }}
+                                <span class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-800">{{ .Desc }}</span>
+                                {{else}}
+                                <span class="px-2 py-1 text-xs rounded-full bg-yellow-100 text-yellow-800">{{ .Desc }}</span>
+                                {{end}}
+                            </td>
+                        </tr>
+                        {{ end }} 
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
         <!-- 系统内存信息 -->
         <section id="memory-info" class="mb-8 bg-white rounded-lg shadow p-5">
             <h2 class="text-lg font-semibold mb-4 flex items-center">
@@ -426,7 +453,7 @@
                     <thead>
                         <tr>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">总内存</th>
-                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">UserdPercent</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">UsedPercent</th>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Free</th>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Available</th>
                             <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Buffers</th>
@@ -445,13 +472,13 @@
                         {{ range $index, $elem := .MemDetailList }}
                         <tr>
                             <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.Total }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.UserdPercent }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm{{ if MemHighPercent .MemUsage.UsedPercent }} text-red-600 font-semibold{{ end }}">{{ .MemUsage.UsedPercent }}</td>
                             <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.Free }}</td>
                             <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.Available }}</td>
                             <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.Buffers }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .MemUsage.Cached }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .MemUsage.Used }}</td>
-                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .MemUsage.ProcessUserd }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .MemUsage.ProcessUsed }}</td>
                             <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.KernelUsed }}</td>
                             <td class="px-4 py-3 whitespace-nowrap  text-sm">{{ .MemUsage.Slab }}</td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .MemUsage.SUnreclaim }}</td>
@@ -464,6 +491,33 @@
                                 <span class="px-2 py-1 text-xs rounded-full bg-yellow-100 text-yellow-800">{{ .Desc }}</span>
                                 {{end}}
                             </td>
+                        </tr>
+                        {{ end }}
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- 系统交换分区 -->
+            <h3 class="text-sm font-semibold text-gray-700 mb-3 mt-6 pb-2 border-b border-gray-200">系统交换分区(Swap)</h3>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead>
+                        <tr>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">总量</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">已使用</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">空闲</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cached</th>
+                            <th class="px-4 py-3 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">使用率</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        {{ range $index, $elem := .MemDetailList }}
+                        <tr>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Swap.Total }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Swap.Used }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Swap.Free }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Swap.Cached }}</td>
+                            <td class="px-4 py-3 whitespace-nowrap text-sm">{{ .Swap.UsedPercent }}</td>
                         </tr>
                         {{ end }}
                     </tbody>

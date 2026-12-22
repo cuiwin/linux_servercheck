@@ -34,31 +34,44 @@ type MemInfo struct {
 	HardwareCorrupted int64 // 内核标记为损坏、不可用的内存
 	HugePages_Total   int64 // 大页总数
 	Hugepagesize      int64 // 单个大页的大小
+	SwapTotal         int64 // 交换分区总量
+	SwapFree          int64 // 交换分区空闲量
+	SwapCached        int64 // 换出的页缓存（不含在 Cached 中）
 }
 
-// MemUsage 保存格式化后用于展示的内存使用数据（人类可读的大小字符串）
+// MemUsage 保存格式化后用于展示的物理内存使用数据（人类可读的大小字符串）
 type MemUsage struct {
-	Total        string // 内存总量
-	ProcessUserd string // 进程实际使用量（total - free - buffers - cached）
-	Free         string // 空闲内存
-	Available    string // 可用内存
-	Buffers      string // 缓冲区占用
-	Cached       string // 页缓存占用
-	Used         string // 已使用内存（total - free）
-	KernelUsed   string // 内核占用（slab + vmalloc + 页表 + 内核栈 + 损坏 + 弹跳区）
-	Slab         string // Slab 占用
-	SUnreclaim   string // Slab 中不可回收部分
-	VmallocUsed  string // vmalloc 使用量
-	BlackHole    string // 无法归类、统计不出的内存（已使用内存减去用户与内核占用）
-	UserdPercent string // 内存使用率百分比
+	Total       string // 内存总量
+	ProcessUsed string // 进程实际使用量（total - free - buffers - cached）
+	Free        string // 空闲内存
+	Available   string // 可用内存
+	Buffers     string // 缓冲区占用
+	Cached      string // 页缓存占用
+	Used        string // 已使用内存（total - free）
+	KernelUsed  string // 内核占用（slab + vmalloc + 页表 + 内核栈 + 损坏 + 弹跳区）
+	Slab        string // Slab 占用
+	SUnreclaim  string // Slab 中不可回收部分
+	VmallocUsed string // vmalloc 使用量
+	BlackHole   string // 黑洞内存; 无法归类、统计不出的内存（已使用内存减去用户与内核占用）
+	UsedPercent string // 内存使用率百分比
 }
 
-// MemDetail 是内存检查的完整结果，包含内存使用情况、主机信息与检查结论
+// SwapUsage 保存格式化后用于展示的交换分区使用数据（人类可读的大小字符串）
+type SwapUsage struct {
+	Total       string // 交换分区总量
+	Used        string // 交换分区已使用量
+	Free        string // 交换分区空闲量
+	Cached      string // SwapCached
+	UsedPercent string // 交换分区使用率百分比
+}
+
+// MemDetail 是内存检查的完整结果，包含内存使用情况、交换分区、主机信息与检查结论
 type MemDetail struct {
-	MemUsage MemUsage // 详细的内存使用数据
-	IP       string   // 主机 IP 地址
-	Status   string   // 检查状态（如 info、warning）
-	Desc     string   // 状态描述
+	MemUsage MemUsage  // 物理内存使用数据
+	Swap     SwapUsage // 交换分区使用数据
+	IP       string    // 主机 IP 地址
+	Status   string    // 检查状态（如 info、warning）
+	Desc     string    // 状态描述
 
 	// 内存占用最高的前 N 个进程，用于直接定位内存热点
 	TopMemProcs []ProcMemUsage
@@ -152,6 +165,9 @@ func (c *MemChecker) GetDetail() (*MemDetail, error) {
 		HardwareCorrupted: 0,
 		HugePages_Total:   0,
 		Hugepagesize:      0,
+		SwapTotal:         0,
+		SwapFree:          0,
+		SwapCached:        0,
 	}
 
 	t := reflect.TypeOf(info)
@@ -173,8 +189,8 @@ func (c *MemChecker) GetDetail() (*MemDetail, error) {
 
 	tempUsed := info.MemTotal - info.MemFree
 	tempKernelUsed := info.Slab + info.VmallocUsed + info.PageTables + info.KernelStack + info.HardwareCorrupted + info.Bounce
-	tempUserUserd := info.Active + info.Inactive + info.Unevictable
-	tempBlackHole := tempUsed - tempUserUserd - tempKernelUsed
+	tempUserUsed := info.Active + info.Inactive + info.Unevictable
+	tempBlackHole := tempUsed - tempUserUsed - tempKernelUsed
 	if tempBlackHole < 0 {
 		tempBlackHole = 0
 	}
@@ -182,30 +198,49 @@ func (c *MemChecker) GetDetail() (*MemDetail, error) {
 	// man free  Used memory (calculated as total - free - buffers - cache)
 	ProcessMem := info.MemTotal - info.MemFree - info.Buffers - info.Cached
 
-	memUserdPercent := (1 - float64(info.MemAvailable)/float64(info.MemTotal)) * 100
-	// fmt.Println("memUserdPercent:", memUserdPercent)
-	// fmt.Printf("Memory Usage: %.2f%%\n", memUserdPercent)
-	tempmemUserdPercent := fmt.Sprintf("%.2f%%", memUserdPercent)
+	memUsedPercent := (1 - float64(info.MemAvailable)/float64(info.MemTotal)) * 100
+	// fmt.Println("memUsedPercent:", memUsedPercent)
+	// fmt.Printf("Memory Usage: %.2f%%\n", memUsedPercent)
+	tempmemUsedPercent := fmt.Sprintf("%.2f%%", memUsedPercent)
+
+	// 交换分区使用情况
+	swapUsed := info.SwapTotal - info.SwapFree
+	if swapUsed < 0 {
+		swapUsed = 0
+	}
+	var swapUsedPercent float64
+	if info.SwapTotal > 0 {
+		swapUsedPercent = float64(swapUsed) / float64(info.SwapTotal) * 100
+	}
+	tempswapUsedPercent := fmt.Sprintf("%.2f%%", swapUsedPercent)
 
 	usage := MemUsage{
-		Total:        formatMemSize(info.MemTotal),
-		ProcessUserd: formatMemSize(ProcessMem),
-		Free:         formatMemSize(info.MemFree),
-		Available:    formatMemSize(info.MemAvailable),
-		Buffers:      formatMemSize(info.Buffers),
-		Cached:       formatMemSize(info.Cached),
-		Used:         formatMemSize(tempUsed),
-		KernelUsed:   formatMemSize(tempKernelUsed),
-		Slab:         formatMemSize(info.Slab),
-		SUnreclaim:   formatMemSize(info.SUnreclaim),
-		VmallocUsed:  formatMemSize(info.VmallocUsed),
-		BlackHole:    formatMemSize(tempBlackHole),
-		UserdPercent: tempmemUserdPercent,
+		Total:       formatMemSize(info.MemTotal),
+		ProcessUsed: formatMemSize(ProcessMem),
+		Free:        formatMemSize(info.MemFree),
+		Available:   formatMemSize(info.MemAvailable),
+		Buffers:     formatMemSize(info.Buffers),
+		Cached:      formatMemSize(info.Cached),
+		Used:        formatMemSize(tempUsed),
+		KernelUsed:  formatMemSize(tempKernelUsed),
+		Slab:        formatMemSize(info.Slab),
+		SUnreclaim:  formatMemSize(info.SUnreclaim),
+		VmallocUsed: formatMemSize(info.VmallocUsed),
+		BlackHole:   formatMemSize(tempBlackHole),
+		UsedPercent: tempmemUsedPercent,
+	}
+
+	swapUsage := SwapUsage{
+		Total:       formatMemSize(info.SwapTotal),
+		Used:        formatMemSize(swapUsed),
+		Free:        formatMemSize(info.SwapFree),
+		Cached:      formatMemSize(info.SwapCached),
+		UsedPercent: tempswapUsedPercent,
 	}
 
 	var tempStatus string
 	var tempDescribe string
-	if memUserdPercent > float64(config.MemUsagePercent) {
+	if memUsedPercent > float64(config.MemUsagePercent) {
 		tempStatus = "warning"
 		tempDescribe = config.MemUsageHighDesc
 	} else {
@@ -229,6 +264,7 @@ func (c *MemChecker) GetDetail() (*MemDetail, error) {
 	// 初始化 MemDetail 结构体
 	detail := &MemDetail{
 		MemUsage:    usage,
+		Swap:        swapUsage,
 		IP:          "192.168.1.100",
 		Status:      tempStatus,
 		Desc:        tempDescribe,
@@ -249,13 +285,18 @@ func (c *MemChecker) PrintDetail(detail MemDetail) []string {
 		detail.MemUsage.Buffers,
 		detail.MemUsage.Cached,
 		detail.MemUsage.Used,
-		detail.MemUsage.ProcessUserd,
+		detail.MemUsage.ProcessUsed,
 		detail.MemUsage.KernelUsed,
 		detail.MemUsage.Slab,
 		detail.MemUsage.SUnreclaim,
 		detail.MemUsage.VmallocUsed,
 		detail.MemUsage.BlackHole,
-		detail.MemUsage.UserdPercent,
+		detail.MemUsage.UsedPercent,
+		detail.Swap.Total,
+		detail.Swap.Free,
+		detail.Swap.Used,
+		detail.Swap.Cached,
+		detail.Swap.UsedPercent,
 		detail.Status,
 		detail.Desc,
 	}

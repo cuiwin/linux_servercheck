@@ -200,7 +200,7 @@ func (m memModel) renderCurrentPanel(cur memchecker.MemDetail, panelW int) strin
 		inner = 30
 	}
 
-	pctStr := strings.TrimSuffix(cur.MemUsage.UserdPercent, "%")
+	pctStr := strings.TrimSuffix(cur.MemUsage.UsedPercent, "%")
 	pctNum, _ := strconv.ParseFloat(pctStr, 64)
 
 	var barStyle lipgloss.Style
@@ -232,7 +232,7 @@ func (m memModel) renderCurrentPanel(cur memchecker.MemDetail, panelW int) strin
 	}
 
 	// 进度条长度跟随面板宽度
-	pctText := padStr(cur.MemUsage.UserdPercent, 7, 2)
+	pctText := padStr(cur.MemUsage.UsedPercent, 7, 2)
 	barW := inner - labelW - 1 - 7 - 1
 	if barW < 10 {
 		barW = 10
@@ -261,7 +261,9 @@ func (m memModel) renderCurrentPanel(cur memchecker.MemDetail, panelW int) strin
 		{"Free", cur.MemUsage.Free}, {"Avail", cur.MemUsage.Available},
 		{"Buffers", cur.MemUsage.Buffers}, {"Cached", cur.MemUsage.Cached},
 		{"Kernel", cur.MemUsage.KernelUsed}, {"Slab", cur.MemUsage.Slab},
-		{"Hole", cur.MemUsage.BlackHole},
+		{"Hole", cur.MemUsage.BlackHole}, {"SwapT", cur.Swap.Total},
+		{"SwapU", cur.Swap.Used}, {"SwapF", cur.Swap.Free},
+		{"Swap%", cur.Swap.UsedPercent},
 	}
 	var stats []string
 	if inner >= 2*(labelW+1+valueW)+2 {
@@ -445,13 +447,13 @@ func (m memModel) renderHistoryTable(maxWidth int) string {
 			case "time":
 				cell = memInfoValueStyle.Render(padStr(rec.time.Format("15:04:05"), c.width, c.align))
 			case "pct":
-				cell = padMemPercentCell(r.UserdPercent, c.width)
+				cell = padMemPercentCell(r.UsedPercent, c.width)
 			case "used":
 				cell = memInfoValueStyle.Render(padStr(r.Used, c.width, c.align))
 			case "avail":
 				cell = memInfoValueStyle.Render(padStr(r.Available, c.width, c.align))
 			case "proc":
-				cell = memInfoValueStyle.Render(padStr(r.ProcessUserd, c.width, c.align))
+				cell = memInfoValueStyle.Render(padStr(r.ProcessUsed, c.width, c.align))
 			case "kern":
 				cell = memInfoValueStyle.Render(padStr(r.KernelUsed, c.width, c.align))
 			case "hole":

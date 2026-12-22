@@ -10,16 +10,19 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"text/template"
 	"time"
 
+	"github.com/cuiwin/linux_server_check/checker/cpuusagechecker"
 	"github.com/cuiwin/linux_server_check/checker/diskchecker"
 	"github.com/cuiwin/linux_server_check/checker/hostchecker"
 	"github.com/cuiwin/linux_server_check/checker/kernelchecker"
 	"github.com/cuiwin/linux_server_check/checker/loadchecker"
 	"github.com/cuiwin/linux_server_check/checker/memchecker"
 	"github.com/cuiwin/linux_server_check/checker/netchecker"
+	"github.com/cuiwin/linux_server_check/config"
 
 	"github.com/spf13/cobra"
 )
@@ -38,7 +41,8 @@ type ReportData struct {
 	Timestamp                 string                             `json:"timestamp"`
 	DiskUsageList             []diskchecker.DiskUsage            `json:"diskUsageList"`
 	DiskIOStatsList           []diskchecker.DiskIOStats          `json:"diskIOStatsList"`
-	CpuLoadDetailList         []loadchecker.CpuLoadDetail        `json:"cpuLoadDetailList"`
+	LoadDetailList            []loadchecker.LoadDetail           `json:"loadDetailList"`
+	CpuDetailList             []cpuusagechecker.CpuDetail        `json:"cpuDetailList"`
 	CtxtSummary               loadchecker.CtxtSwitchStat         `json:"ctxtSummary"`
 	MemDetailList             []*memchecker.MemDetail            `json:"memDetailList"`
 	KernelParamList           []kernelchecker.KernelParam        `json:"kernelParamList"`
@@ -55,13 +59,45 @@ func FormatFloat(value float64) string {
 	return strconv.FormatFloat(value, 'f', 2, 64)
 }
 
+// MemHighPercent 判断内存使用率是否超过阈值（用于模板给超标数值标红）
+func MemHighPercent(userdPercent string) bool {
+	v, err := strconv.ParseFloat(strings.TrimSuffix(userdPercent, "%"), 64)
+	if err != nil {
+		return false
+	}
+	return v > float64(config.MemUsagePercent)
+}
+
+// CpuHighPercent 判断 CPU 使用率是否超过阈值（用于模板给超标数值标红）
+func CpuHighPercent(value float64) bool {
+	return value > float64(config.CpuUsagePercent)
+}
+
+// CpuUserHighPercent 判断用户态 CPU 使用率是否超过阈值
+func CpuUserHighPercent(value float64) bool {
+	return value > float64(config.CpuUserPercent)
+}
+
+// CpuSystemHighPercent 判断内核态 CPU 使用率是否超过阈值
+func CpuSystemHighPercent(value float64) bool {
+	return value > float64(config.CpuSystemPercent)
+}
+
+// LoadHigh 判断每核负载是否超过阈值（load 值与核心数的比值）
+func LoadHigh(loadValue float64, core int) bool {
+	if core <= 0 {
+		return false
+	}
+	return loadValue/float64(core) >= float64(config.CpuLoadPerCore)
+}
+
 // 报告数据分析汇总
 func analyzeReportData(report ReportData) ReportData {
 
 	// -------  load begin  --------
-	load_totalCount := len(report.CpuLoadDetailList)
+	load_totalCount := len(report.LoadDetailList)
 	load_normalCount := 0
-	for _, detail := range report.CpuLoadDetailList {
+	for _, detail := range report.LoadDetailList {
 
 		// 检查状态
 		if detail.Status == "info" {
@@ -71,14 +107,36 @@ func analyzeReportData(report ReportData) ReportData {
 	// 应用规则
 	switch load_normalCount {
 	case load_totalCount:
-		report.NormalSummaryList = append(report.NormalSummaryList, SummaryInfo{"load-info", "系统负载和CPU使用率正常"})
+		report.NormalSummaryList = append(report.NormalSummaryList, SummaryInfo{"load-info", "系统负载正常"})
 	case 0:
-		report.ErrorSummaryList = append(report.ErrorSummaryList, SummaryInfo{"load-info", "系统负载或CPU使用率异常"})
+		report.ErrorSummaryList = append(report.ErrorSummaryList, SummaryInfo{"load-info", "系统负载异常"})
 	default:
-		report.WarningSummaryList = append(report.WarningSummaryList, SummaryInfo{"load-info", "系统负载或CPU使用率有异常现象"})
+		report.WarningSummaryList = append(report.WarningSummaryList, SummaryInfo{"load-info", "系统负载有异常现象"})
 	}
 
 	// -------  load end  --------
+
+	// -------  cpu begin  --------
+	cpu_totalCount := len(report.CpuDetailList)
+	cpu_normalCount := 0
+	for _, detail := range report.CpuDetailList {
+
+		// 检查状态
+		if detail.Status == "info" {
+			cpu_normalCount++
+		}
+	}
+	// 应用规则
+	switch cpu_normalCount {
+	case cpu_totalCount:
+		report.NormalSummaryList = append(report.NormalSummaryList, SummaryInfo{"cpu-info", "系统CPU使用率正常"})
+	case 0:
+		report.ErrorSummaryList = append(report.ErrorSummaryList, SummaryInfo{"cpu-info", "系统CPU使用率异常"})
+	default:
+		report.WarningSummaryList = append(report.WarningSummaryList, SummaryInfo{"cpu-info", "系统CPU使用率有异常现象"})
+	}
+
+	// -------  cpu end  --------
 
 	// -------  mem begin  --------
 	mem_totalCount := len(report.MemDetailList)
@@ -250,7 +308,7 @@ var reportCmd = &cobra.Command{
 			defer wg.Done()
 
 			// 采样必须串行：ctxt 差值依赖上一帧快照，且相邻采样需要 1 秒间隔
-			var results []loadchecker.CpuLoadDetail
+			var results []loadchecker.LoadDetail
 			loadcheckerInstance := loadchecker.LoadChecker{}
 
 			// 循环调用函数 5 次，并将结果保存到数组中
@@ -258,7 +316,7 @@ var reportCmd = &cobra.Command{
 
 				info, err := loadcheckerInstance.GetDetail()
 				if err != nil {
-					printErr("第%d次获取CPU负载失败: %v\n", i+1, err)
+					printErr("第%d次获取负载失败: %v\n", i+1, err)
 					continue
 				}
 				results = append(results, info)
@@ -268,13 +326,35 @@ var reportCmd = &cobra.Command{
 					time.Sleep(time.Second)
 				}
 			}
-			reportData.CpuLoadDetailList = results
+			reportData.LoadDetailList = results
 			if len(results) > 0 {
 				reportData.CtxtSummary = results[len(results)-1].Ctxt
 			}
 		}()
 
 		// -------  负载信息 end  --------
+
+		// -------  CPU使用率 begin  --------
+		fmt.Println("开始检查主机 - 【CPU使用率】")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			var results []cpuusagechecker.CpuDetail
+			cpuCheckerInstance := cpuusagechecker.CpuChecker{}
+
+			for i := 0; i < checkCount; i++ {
+				info, err := cpuCheckerInstance.GetDetail()
+				if err != nil {
+					printErr("第%d次获取CPU使用率失败: %v\n", i+1, err)
+					continue
+				}
+				results = append(results, info)
+			}
+			reportData.CpuDetailList = results
+		}()
+
+		// -------  CPU使用率 end  --------
 
 		// -------  内存信息 begin  --------
 		fmt.Println("开始检查主机 - 【内存信息】")
@@ -406,6 +486,11 @@ var reportCmd = &cobra.Command{
 			"Percent": func(value float64) string {
 				return strconv.FormatFloat(value*100, 'f', 1, 64) + "%"
 			},
+			"MemHighPercent":       MemHighPercent,       // 内存使用率是否超阈值
+			"CpuHighPercent":       CpuHighPercent,       // CPU 使用率是否超阈值
+			"CpuUserHighPercent":   CpuUserHighPercent,   // 用户态 CPU 使用率是否超阈值
+			"CpuSystemHighPercent": CpuSystemHighPercent, // 内核态 CPU 使用率是否超阈值
+			"LoadHigh":             LoadHigh,             // 每核负载是否超阈值
 			// 取最近一次带进程级下钻结果的内存采样，用于渲染 TOP N 区块
 			"MemProcDetail": func(list []*memchecker.MemDetail) *memchecker.MemDetail {
 				for i := len(list) - 1; i >= 0; i-- {

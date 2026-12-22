@@ -3,7 +3,6 @@ package loadchecker
 import (
 	"bufio"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,27 +17,22 @@ import (
 	"github.com/shirou/gopsutil/v4/load"
 )
 
-type CpuLoadDetail struct {
-	Load     *load.AvgStat
-	CpuUsage CpuUsage
-	Task     Tasks
-	Ctxt     CtxtSwitchStat
-	IP       string
-	Core     int
-	Status   string
-	Desc     string
-	Trend    string // 负载趋势: rising / falling / stable
+type LoadDetail struct {
+	Load *load.AvgStat
+	Task Tasks
+	Ctxt CtxtSwitchStat
+	IP   string
+	Core int
 
-	// 分维度状态与描述，便于与 Load / CPU / Task 数据对照展示
+	Status string
+	Desc   string
+	Trend  string // 负载趋势: rising / falling / stable
+
+	// 分维度状态与描述，便于与 Load / Task 数据对照展示
 	LoadStatus string
 	LoadDesc   string
-	CpuStatus  string
-	CpuDesc    string
 	TaskStatus string
 	TaskDesc   string
-
-	// CPU 阈值触发时，占用 CPU 最高的前 5 个进程，用于直接定位热点
-	TopCPUProcs []ProcCpuUsage
 }
 
 type Tasks struct {
@@ -48,25 +42,6 @@ type Tasks struct {
 	Zombie    int
 	SinglePro int // 单进程数
 	Threads   int // 线程数
-}
-
-type CpuUsage struct {
-	Total   float64
-	User    float64
-	System  float64
-	Nice    float64
-	Idle    float64
-	Iowait  float64
-	Hardirq float64
-	Softirq float64
-	Steal   float64
-}
-
-// ProcCpuUsage 单个进程的 CPU 占用情况
-type ProcCpuUsage struct {
-	PID        int     // 进程号
-	Name       string  // 进程名
-	CPUPercent float64 // CPU 占用百分比
 }
 
 // ProcCtxtSwitch 单个进程的上下文切换增量
@@ -126,125 +101,20 @@ type taskStatusInfo struct {
 	nonVol uint64
 }
 
-// 获取cpu核心数
+// 获取 cpu 核心数
 func getCoreNum() (int, error) {
 	cmdstr := "cat /proc/cpuinfo | grep processor | wc -l"
 	cmd := exec.Command("sh", "-c", cmdstr)
 	out, err1 := cmd.CombinedOutput()
 	if err1 != nil {
-		// fmt.Println(err1)
 		return 0, err1
 	}
 	// 获取的结果多了一个'\n', 需要删除
 	count, err2 := strconv.Atoi(strings.TrimSuffix(string(out), "\n"))
 	if err2 != nil {
-		// fmt.Println(err2)
 		return 0, err2
 	}
 	return count, nil
-}
-
-// 来自top命令,获取CPU使用率
-func getCpuPercent() (CpuUsage, error) {
-
-	var cpu_usage CpuUsage
-	// 结果示例： 0.0 us,  0.0 sy,  0.0 ni,100.0 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
-	cmd := exec.Command("sh", "-c", "top -bn 1  | grep Cpu | awk -F':' '{print $2}'")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		log.Fatalf("Error executing top command: %v", err)
-		return cpu_usage, err
-	}
-
-	// 将输出转换为字符串
-	outputStr := string(output)
-
-	cpu_usage = parseCpuLine(outputStr)
-	// fmt.Println("cpu_usage", cpu_usage)
-	return cpu_usage, nil
-}
-
-// 解析top命令输出的CPU使用率行
-func parseCpuLine(line string) CpuUsage {
-	parts := strings.Split(line, ",")
-
-	usageMap := make(map[string]float64)
-
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		values := strings.Fields(part)
-		if len(values) == 2 {
-			value, err := strconv.ParseFloat(values[0], 64)
-			if err != nil {
-				fmt.Printf("Error parsing value: %v\n", err)
-			}
-			usageMap[values[1]] = value
-		}
-	}
-
-	var cpuusage CpuUsage
-	cpuusage.User = usageMap["us"]
-	cpuusage.System = usageMap["sy"]
-	cpuusage.Nice = usageMap["ni"]
-	cpuusage.Iowait = usageMap["wa"]
-	cpuusage.Hardirq = usageMap["hi"]
-	cpuusage.Idle = usageMap["id"]
-	cpuusage.Steal = usageMap["st"]
-	cpuusage.Softirq = usageMap["si"]
-	cpuusage.Total = 100 - usageMap["id"]
-
-	return cpuusage
-}
-
-// topCPUProcesses 采集当前 CPU 占用最高的前 5 个进程。
-// 参考 ps -efH | sort -k3 -nr 的思路，改为结构化输出后在程序内排序，
-// 避免依赖 ps 的 --sort 参数（部分精简发行版的 ps 不支持）。
-func topCPUProcesses() []ProcCpuUsage {
-	cmd := exec.Command("sh", "-c", "ps -eo pid,pcpu,comm")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil
-	}
-
-	var list []ProcCpuUsage
-	scanner := bufio.NewScanner(strings.NewReader(string(out)))
-	first := true
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if first {
-			// 跳过表头 PID %CPU COMMAND
-			first = false
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-		pcpu, err := strconv.ParseFloat(fields[1], 64)
-		if err != nil {
-			continue
-		}
-		list = append(list, ProcCpuUsage{
-			PID:        pid,
-			Name:       strings.Join(fields[2:], " "),
-			CPUPercent: pcpu,
-		})
-	}
-
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].CPUPercent != list[j].CPUPercent {
-			return list[i].CPUPercent > list[j].CPUPercent
-		}
-		return list[i].PID < list[j].PID
-	})
-	if len(list) > 5 {
-		list = list[:5]
-	}
-	return list
 }
 
 // readSysCtxtTotal 读取 /proc/stat 中的 ctxt，即系统开机至今的上下文切换累计次数
@@ -515,39 +385,30 @@ func topCtxtSwitch(list []ProcCtxtSwitch) []ProcCtxtSwitch {
 	return list
 }
 
-// Checker 结构体定义
+// LoadChecker 负载检查器。
 type LoadChecker struct {
-	// 这里可以添加 Checker 结构体的字段
 }
 
-// 获取CpuLoadDetail
-func (c *LoadChecker) GetDetail() (CpuLoadDetail, error) {
-
-	// var detail CpuLoadDetail
+// GetDetail 获取负载平均、任务状态与上下文切换详情。
+func (c *LoadChecker) GetDetail() (LoadDetail, error) {
 	var err error
 
 	cpuCount, err := getCoreNum()
 	if err != nil {
-		fmt.Println("获取CPU核心数量失败:", err)
-		return CpuLoadDetail{}, err
+		fmt.Println("获取 CPU 核心数量失败:", err)
+		return LoadDetail{}, err
 	}
 
 	loadinfo, err := load.Avg()
 	if err != nil {
-		fmt.Println("获取Load.Avg()失败:", err)
-		return CpuLoadDetail{}, err
-	}
-
-	ret_cpu_usage, err := getCpuPercent()
-	if err != nil {
-		fmt.Println("获取CPU使用率失败:", err)
-		return CpuLoadDetail{}, err
+		fmt.Println("获取 Load.Avg() 失败:", err)
+		return LoadDetail{}, err
 	}
 
 	tasks, snap, err := scanTasks()
 	if err != nil {
 		fmt.Printf("Error counting task states: %v\n", err)
-		return CpuLoadDetail{}, err
+		return LoadDetail{}, err
 	}
 
 	ctxtStat := collectCtxtSwitch(snap)
@@ -557,7 +418,7 @@ func (c *LoadChecker) GetDetail() (CpuLoadDetail, error) {
 	load5PerCore := loadinfo.Load5 / float64(cpuCount)
 	load15PerCore := loadinfo.Load15 / float64(cpuCount)
 
-	// 1/5/15 分钟任一超阈值即告警，但文案区分“瞬时峰值”和“持续负载”
+	// 1/5/15 分钟任一超阈值即告警，但文案区分"瞬时峰值"和"持续负载"
 	loadStatus := "info"
 	var loadIssues []string
 	high1 := load1PerCore >= config.CpuLoadPerCore
@@ -566,60 +427,20 @@ func (c *LoadChecker) GetDetail() (CpuLoadDetail, error) {
 	switch {
 	case high1 && (high5 || high15):
 		loadStatus = "warning"
-		loadIssues = append(loadIssues, fmt.Sprintf("负载持续偏高(每核1/5/15分钟=%.2f/%.2f/%.2f)", load1PerCore, load5PerCore, load15PerCore))
+		loadIssues = append(loadIssues, fmt.Sprintf("负载持续偏高(每核 1/5/15 分钟=%.2f/%.2f/%.2f)", load1PerCore, load5PerCore, load15PerCore))
 	case high1:
 		loadStatus = "warning"
-		loadIssues = append(loadIssues, fmt.Sprintf("瞬时负载偏高(每核1分钟=%.2f，5/15分钟未超阈值)", load1PerCore))
+		loadIssues = append(loadIssues, fmt.Sprintf("瞬时负载偏高(每核 1 分钟=%.2f，5/15 分钟未超阈值)", load1PerCore))
 	case high5 || high15:
 		loadStatus = "warning"
-		loadIssues = append(loadIssues, fmt.Sprintf("中长期负载偏高(每核5/15分钟=%.2f/%.2f)，当前1分钟已回落至%.2f", load5PerCore, load15PerCore, load1PerCore))
-	}
-
-	// CPU 使用情况
-	cpuStatus := "info"
-	var cpuIssues []string
-
-	if ret_cpu_usage.Softirq >= config.CpuSoftirqPercent {
-		cpuStatus = "warning"
-		cpuIssues = append(cpuIssues, "系统软中断偏高")
-	}
-
-	if ret_cpu_usage.Hardirq >= config.CpuHardirqPercent {
-		cpuStatus = "warning"
-		cpuIssues = append(cpuIssues, "系统硬中断偏高")
-	}
-
-	if ret_cpu_usage.Iowait >= config.CpuIowaitPercent {
-		cpuStatus = "warning"
-		cpuIssues = append(cpuIssues, "IO使用率偏高")
-	}
-
-	if ret_cpu_usage.Total >= config.CpuUsagePercent {
-		cpuStatus = "warning"
-		cpuIssues = append(cpuIssues, "CPU使用率偏高")
-	}
-
-	if ret_cpu_usage.User >= config.CpuUserPercent {
-		cpuStatus = "warning"
-		cpuIssues = append(cpuIssues, fmt.Sprintf("用户态CPU使用率偏高(%.1f%%)", ret_cpu_usage.User))
-	}
-
-	if ret_cpu_usage.System >= config.CpuSystemPercent {
-		cpuStatus = "warning"
-		cpuIssues = append(cpuIssues, fmt.Sprintf("内核态CPU使用率偏高(%.1f%%)", ret_cpu_usage.System))
-	}
-
-	// CPU 阈值触发时定位占用最高的进程，便于直接排查热点
-	var topProcs []ProcCpuUsage
-	if cpuStatus != "info" {
-		topProcs = topCPUProcesses()
+		loadIssues = append(loadIssues, fmt.Sprintf("中长期负载偏高(每核 5/15 分钟=%.2f/%.2f)，当前 1 分钟已回落至%.2f", load5PerCore, load15PerCore, load1PerCore))
 	}
 
 	// 任务情况：负载偏高时，再看 R/D 状态任务数：R 多说明在抢 CPU，D 多说明卡在 IO/网络
 	taskStatus := "info"
 	taskDesc := "运行/阻塞任务正常"
 	if high1 || high5 || high15 {
-		taskDesc = describeLoadSource(tasks, ret_cpu_usage)
+		taskDesc = describeLoadSource(tasks)
 		if tasks.Running+tasks.Blocked > 0 &&
 			float64(tasks.Blocked)/float64(tasks.Running+tasks.Blocked) >= config.CpuBlockedRatio {
 			taskStatus = "warning"
@@ -635,21 +456,15 @@ func (c *LoadChecker) GetDetail() (CpuLoadDetail, error) {
 	}
 	loadDesc += "；趋势" + trendDesc
 
-	cpuDesc := "CPU使用率正常"
-	if len(cpuIssues) > 0 {
-		cpuDesc = strings.Join(cpuIssues, ";")
-	}
-
 	// 汇总描述
 	var issues []string
 	issues = append(issues, loadIssues...)
-	issues = append(issues, cpuIssues...)
 	if high1 || high5 || high15 {
 		issues = append(issues, taskDesc)
 	}
 
 	status := "info"
-	if loadStatus != "info" || cpuStatus != "info" || taskStatus != "info" {
+	if loadStatus != "info" || taskStatus != "info" {
 		status = "warning"
 	}
 
@@ -659,10 +474,9 @@ func (c *LoadChecker) GetDetail() (CpuLoadDetail, error) {
 	}
 	desc += "；趋势" + trendDesc
 
-	// 初始化 CpuLoadDetail 结构体
-	detail := CpuLoadDetail{
+	// 初始化 LoadDetail 结构体
+	detail := LoadDetail{
 		Load:       loadinfo,
-		CpuUsage:   ret_cpu_usage,
 		Task:       tasks,
 		Ctxt:       ctxtStat,
 		IP:         "192.168.1.100",
@@ -672,12 +486,8 @@ func (c *LoadChecker) GetDetail() (CpuLoadDetail, error) {
 		Trend:      trend,
 		LoadStatus: loadStatus,
 		LoadDesc:   loadDesc,
-		CpuStatus:  cpuStatus,
-		CpuDesc:    cpuDesc,
 		TaskStatus: taskStatus,
 		TaskDesc:   taskDesc,
-
-		TopCPUProcs: topProcs,
 	}
 	return detail, nil
 }
@@ -703,10 +513,10 @@ func judgeLoadTrend(load1PerCore, load5PerCore, load15PerCore float64) (string, 
 	}
 }
 
-// describeLoadSource 在负载偏高时结合 R/D 状态任务数与 IO 等待定位负载来源。
+// describeLoadSource 在负载偏高时结合 R/D 状态任务数定位负载来源。
 // R（Running）多说明任务在排队抢 CPU；D（Blocked）多说明任务卡在磁盘/网络 IO，
 // 这种情况下 load 会升高但 CPU 使用率不高，需要往 IO 方向排查。
-func describeLoadSource(tasks Tasks, usage CpuUsage) string {
+func describeLoadSource(tasks Tasks) string {
 	running := tasks.Running
 	blocked := tasks.Blocked
 
@@ -717,19 +527,16 @@ func describeLoadSource(tasks Tasks, usage CpuUsage) string {
 	blockedRatio := float64(blocked) / float64(running+blocked)
 
 	switch {
-	case blockedRatio >= config.CpuBlockedRatio && usage.Iowait >= config.CpuIowaitPercent:
-		return fmt.Sprintf("R=%d，D=%d（D占%d%%），IO等待%.1f%%，负载主要来自磁盘/网络IO阻塞",
-			running, blocked, int(blockedRatio*100), usage.Iowait)
 	case blockedRatio >= config.CpuBlockedRatio:
-		return fmt.Sprintf("R=%d，D=%d（D占%d%%），负载主要来自IO/网络阻塞，需检查磁盘与网络",
+		return fmt.Sprintf("R=%d，D=%d（D 占%d%%），负载主要来自 IO/网络阻塞，需检查磁盘与网络",
 			running, blocked, int(blockedRatio*100))
 	default:
-		return fmt.Sprintf("R=%d，D=%d（D占%d%%），负载以CPU争抢为主",
+		return fmt.Sprintf("R=%d，D=%d（D 占%d%%），负载以 CPU 争抢为主",
 			running, blocked, int(blockedRatio*100))
 	}
 }
 
-func (c *LoadChecker) PrintDetail(detail CpuLoadDetail) []string {
+func (c *LoadChecker) PrintDetail(detail LoadDetail) []string {
 	format := "2006-01-02 15:04:05"
 	return []string{
 		time.Now().Format(format),
@@ -741,15 +548,6 @@ func (c *LoadChecker) PrintDetail(detail CpuLoadDetail) []string {
 		strconv.FormatFloat(detail.Load.Load1, 'f', 2, 64),
 		strconv.FormatFloat(detail.Load.Load5, 'f', 2, 64),
 		strconv.FormatFloat(detail.Load.Load15, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Total, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.User, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.System, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Nice, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Idle, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Iowait, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Hardirq, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Softirq, 'f', 2, 64),
-		strconv.FormatFloat(detail.CpuUsage.Steal, 'f', 2, 64),
 		strconv.FormatUint(detail.Ctxt.SystemTotal, 10),
 		strconv.FormatUint(detail.Ctxt.Total, 10),
 		strconv.FormatFloat(detail.Ctxt.Rate, 'f', 2, 64),
@@ -760,13 +558,13 @@ func (c *LoadChecker) PrintDetail(detail CpuLoadDetail) []string {
 	}
 }
 
-// PrintCtxtTopProcesses 输出“进程自身切换数”最高的 5 个进程，每行：PID、名称、线程数、主动、被动、总计
-func (c *LoadChecker) PrintCtxtTopProcesses(detail CpuLoadDetail) [][]string {
+// PrintCtxtTopProcesses 输出"进程自身切换数"最高的 5 个进程，每行：PID、名称、线程数、主动、被动、总计
+func (c *LoadChecker) PrintCtxtTopProcesses(detail LoadDetail) [][]string {
 	return ctxtTopRows(detail.Ctxt.TopProcesses)
 }
 
-// PrintCtxtTopThreaded 输出“含全部线程累计切换数”最高的 5 个进程，每行：PID、名称、线程数、主动、被动、总计
-func (c *LoadChecker) PrintCtxtTopThreaded(detail CpuLoadDetail) [][]string {
+// PrintCtxtTopThreaded 输出"含全部线程累计切换数"最高的 5 个进程，每行：PID、名称、线程数、主动、被动、总计
+func (c *LoadChecker) PrintCtxtTopThreaded(detail LoadDetail) [][]string {
 	return ctxtTopRows(detail.Ctxt.TopThreaded)
 }
 

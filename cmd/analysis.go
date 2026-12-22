@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cuiwin/linux_server_check/checker/cpuusagechecker"
 	"github.com/cuiwin/linux_server_check/checker/hostchecker"
 	"github.com/cuiwin/linux_server_check/checker/loadchecker"
 	"github.com/cuiwin/linux_server_check/config"
@@ -34,9 +35,10 @@ var analysisCmd = &cobra.Command{
 			wg sync.WaitGroup
 			mu sync.Mutex
 
-			hostInfo       hostchecker.HostInfo
-			hostErr        error
-			cpuLoadResults []loadchecker.CpuLoadDetail
+			hostInfo    hostchecker.HostInfo
+			hostErr     error
+			loadResults []loadchecker.LoadDetail
+			cpuResults  []cpuusagechecker.CpuDetail
 		)
 
 		collect := func(name string, fn func()) {
@@ -56,21 +58,34 @@ var analysisCmd = &cobra.Command{
 			hostInfo, hostErr = hostChecker.GetHostInfo()
 		})
 
-		// CPU负载
-		collect("CPU负载", func() {
+		// 系统负载
+		collect("系统负载", func() {
 			loadChecker := loadchecker.LoadChecker{}
 			for i := 0; i < analysisCount; i++ {
 				info, err := loadChecker.GetDetail()
 				if err != nil {
-					log.Printf("第%d次获取CPU负载失败: %v", i+1, err)
+					log.Printf("第%d次获取负载失败: %v", i+1, err)
 					continue
 				}
-				cpuLoadResults = append(cpuLoadResults, info)
+				loadResults = append(loadResults, info)
 
 				// 上下文切换是累计值，需要相邻两次采样做差才有速率，因此留出 1 秒采样间隔
 				if i < analysisCount-1 {
 					time.Sleep(time.Second)
 				}
+			}
+		})
+
+		// CPU使用率
+		collect("CPU使用率", func() {
+			cpuChecker := cpuusagechecker.CpuChecker{}
+			for i := 0; i < analysisCount; i++ {
+				info, err := cpuChecker.GetDetail()
+				if err != nil {
+					log.Printf("第%d次获取CPU使用率失败: %v", i+1, err)
+					continue
+				}
+				cpuResults = append(cpuResults, info)
 			}
 		})
 
@@ -84,9 +99,10 @@ var analysisCmd = &cobra.Command{
 
 		// ===== 构建分析数据并分析 =====
 		reportData := ReportData{
-			HostInfo:          hostInfo,
-			Timestamp:         time.Now().Format("2006-01-02 15:04:05"),
-			CpuLoadDetailList: cpuLoadResults,
+			HostInfo:       hostInfo,
+			Timestamp:      time.Now().Format("2006-01-02 15:04:05"),
+			LoadDetailList: loadResults,
+			CpuDetailList:  cpuResults,
 		}
 		analyzedData := analyzeReportData(reportData)
 
@@ -99,7 +115,7 @@ var analysisCmd = &cobra.Command{
 			if item.SectionId != "load-info" {
 				return
 			}
-			for i, r := range cpuLoadResults {
+			for i, r := range loadResults {
 				if r.Status == "info" {
 					continue
 				}
@@ -148,9 +164,9 @@ var analysisCmd = &cobra.Command{
 		fmt.Printf("    CPU核心: %d    内存总量: %.2fGB    数据盘总量: %.2fGB\n", hostInfo.Core, hostInfo.MemoryTotal, hostInfo.DataDiskTotal)
 		fmt.Printf("    运行时间: %s    启动时间: %s\n\n", hostInfo.Uptime, hostInfo.BootTime)
 
-		// CPU负载详情（仅在 -v/--detail 时输出）
+		// 负载与CPU详情（仅在 -v/--detail 时输出）
 		detail, _ := cmd.Flags().GetBool("detail")
-		if detail && len(cpuLoadResults) > 0 {
+		if detail && (len(loadResults) > 0 || len(cpuResults) > 0) {
 			color.Blue("  CPU Sampling History (sampled at %s):", time.Now().Format("15:04:05"))
 			fmt.Println()
 
@@ -166,9 +182,9 @@ var analysisCmd = &cobra.Command{
 			}
 			green := color.New(color.FgGreen)
 
-			// 负载与整体 CPU
+			// 负载
 			fmt.Printf("  %-3s %-7s %-7s %-7s %-5s %-8s %s\n", "#", "Load1", "Load5", "Load15", "Core", "Status", "Desc")
-			for i, r := range cpuLoadResults {
+			for i, r := range loadResults {
 				c := green
 				if r.LoadStatus != "info" {
 					c = color.New(color.FgRed)
@@ -186,9 +202,9 @@ var analysisCmd = &cobra.Command{
 
 			// CPU 使用明细
 			fmt.Printf("  %-3s %-7s %-7s %-7s %-6s %-7s %-7s %-8s %-8s %-7s %-8s %s\n", "#", "Total", "User", "System", "Nice", "Idle", "IOWait", "HardIRQ", "SoftIRQ", "Steal", "Status", "Desc")
-			for i, r := range cpuLoadResults {
+			for i, r := range cpuResults {
 				c := green
-				if r.CpuStatus != "info" {
+				if r.Status != "info" {
 					c = color.New(color.FgRed)
 				}
 				fmt.Printf("  %-3d %s %s %s %s %s %s %s %s %s %s %s\n",
@@ -202,14 +218,14 @@ var analysisCmd = &cobra.Command{
 					cell("%.1f", 8, r.CpuUsage.Hardirq, grade(r.CpuUsage.Hardirq, config.CpuHardirqPercent)),
 					cell("%.1f", 8, r.CpuUsage.Softirq, grade(r.CpuUsage.Softirq, config.CpuSoftirqPercent)),
 					cell("%.1f", 7, r.CpuUsage.Steal, green),
-					cell("%s", 8, r.CpuStatus, c),
-					c.Sprint(r.CpuDesc))
+					cell("%s", 8, r.Status, c),
+					c.Sprint(r.Desc))
 			}
 			fmt.Println()
 
 			// 任务与线程
 			fmt.Printf("  %-3s %-7s %-8s %-8s %-7s %-10s %-8s %-8s %s\n", "#", "Total", "Running", "Blocked", "Zombie", "SinglePro", "Threads", "Status", "Desc")
-			for i, r := range cpuLoadResults {
+			for i, r := range loadResults {
 				c := green
 				if r.TaskStatus != "info" {
 					c = color.New(color.FgRed)
@@ -229,7 +245,7 @@ var analysisCmd = &cobra.Command{
 
 			// 上下文切换
 			fmt.Printf("  %-3s %-10s %-10s %-10s %-8s\n", "#", "Ctxt/s", "Vol/s", "NVol/s", "NVol%")
-			for i, r := range cpuLoadResults {
+			for i, r := range loadResults {
 				if !r.Ctxt.Valid {
 					fmt.Printf("  %-3d %-10s %-10s %-10s %-8s\n", i+1, "-", "-", "-", "-")
 					continue
@@ -250,12 +266,12 @@ var analysisCmd = &cobra.Command{
 			fmt.Println()
 
 			// 最新一帧的切换 TOP5（优先取有基线的那一帧）
-			for i := len(cpuLoadResults) - 1; i >= 0; i-- {
-				if !cpuLoadResults[i].Ctxt.Valid {
+			for i := len(loadResults) - 1; i >= 0; i-- {
+				if !loadResults[i].Ctxt.Valid {
 					continue
 				}
-				printCtxtTop("进程自身（主线程）切换 TOP5", cpuLoadResults[i].Ctxt.TopProcesses, false)
-				printCtxtTop("含全部线程切换 TOP5", cpuLoadResults[i].Ctxt.TopThreaded, true)
+				printCtxtTop("进程自身（主线程）切换 TOP5", loadResults[i].Ctxt.TopProcesses, false)
+				printCtxtTop("含全部线程切换 TOP5", loadResults[i].Ctxt.TopThreaded, true)
 				break
 			}
 		}
